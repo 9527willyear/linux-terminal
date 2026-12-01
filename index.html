@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Linux 在线练习终端</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0f1117;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 12px;
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    color: #c0caf5;
+  }
+  h1 { font-size: 22px; margin-bottom: 8px; color: #7aa2f7; }
+  .desc { font-size: 14px; color: #a9b1d6; margin-bottom: 16px; text-align: center; }
+  .terminal {
+    width: 100%;
+    max-width: 860px;
+    background: #1a1b26;
+    border-radius: 8px;
+    border: 1px solid #333;
+    cursor: text;
+  }
+  .term-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 12px;
+    background: #24283b;
+    border-radius: 8px 8px 0 0;
+  }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  .red { background: #f7768e; }
+  .yellow { background: #e0af68; }
+  .green { background: #9ece6a; }
+  .term-title { color: #a9b1d6; font-size: 12px; margin-left: 8px; }
+  .term-body {
+    padding: 12px;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 14px;
+    height: 480px;
+    overflow-y: auto;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .line { color: #c0caf5; }
+  .line.in { color: #9ece6a; font-weight: bold; }
+  .prompt { color: #7aa2f7; font-weight: bold; }
+  .cmd-input {
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #c0caf5;
+    font-family: inherit;
+    font-size: inherit;
+    width: 70%;
+    caret-color: #9ece6a;
+  }
+  .tips {
+    width: 100%;
+    max-width: 860px;
+    margin-top: 16px;
+    font-size: 13px;
+    color: #565f89;
+    line-height: 1.8;
+  }
+</style>
+</head>
+<body>
+<h1>Linux 在线练习终端</h1>
+<p class="desc">这是一个模拟的 Linux 终端，用于练习基础命令。输入 help 查看支持的命令。</p>
+
+<div class="terminal" id="terminal" onclick="focusInput()">
+  <div class="term-bar">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="term-title">user@linux（模拟环境，刷新页面会还原）</span>
+  </div>
+  <div class="term-body" id="termBody">
+    <div class="line out">欢迎使用 Linux 练习终端（模拟环境）</div>
+    <div class="line out">输入 help 查看支持的命令，输入 clear 清屏</div>
+    <div class="line out"> </div>
+    <div id="anchor"></div>
+    <div class="line input-line">
+      <span class="prompt" id="prompt"></span>
+      <input class="cmd-input" id="cmdInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus>
+    </div>
+  </div>
+</div>
+
+<div class="tips">
+  <b>练习建议：</b>从基础命令开始，例如 ls、pwd、cd、cat test.txt；<br>
+  再试试 echo "hello" &gt; a.txt、grep、sort、wc 等命令。<br>
+  虚拟文件系统里预置了练习文件，可以随便折腾，不会损坏任何真实数据。
+</div>
+
+<script>
+// ---------- 虚拟文件系统 ----------
+function makeFile(content) { return { type: 'file', content: content || '', mtime: new Date() } }
+function makeDir(children) { return { type: 'dir', children: children || {} } }
+
+const root = makeDir({
+  home: makeDir({
+    user: makeDir({
+      'test.txt': makeFile('hello linux\nthis is a test file\npractice makes perfect\n'),
+      'notes.txt': makeFile('Linux 学习笔记\nls - 列出目录内容\ncd - 切换目录\npwd - 显示当前路径\n'),
+      'fruits.txt': makeFile('apple\nbanana\napple\ncherry\nbanana\napple\n'),
+      docs: makeDir({
+        'readme.md': makeFile('# 文档目录\n这里存放一些练习用的文档。\n'),
+        'todo.txt': makeFile('1. 学习 ls 命令\n2. 学习 cd 命令\n3. 复习 grep 命令\n')
+      }),
+      downloads: makeDir()
+    })
+  }),
+  etc: makeDir({
+    'hosts': makeFile('127.0.0.1 localhost\n::1 localhost\n'),
+    'passwd': makeFile('root:x:0:0:root:/root:/bin/bash\nuser:x:1000:1000:user:/home/user:/bin/bash\n')
+  }),
+  var: makeDir({
+    log: makeDir({
+      'system.log': makeFile('[INFO] system boot\n[WARN] disk space low\n[INFO] service started\n[ERROR] connection failed\n[INFO] backup completed\n')
+    })
+  }),
+  tmp: makeDir()
+})
+
+let cwd = '/home/user'
+
+// ---------- 路径工具 ----------
+function resolvePath(path) {
+  if (!path) path = cwd
+  const parts = []
+  const segs = (path.startsWith('/') ? path : cwd + '/' + path).split('/')
+  for (const seg of segs) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') { if (parts.length) parts.pop(); continue }
+    if (seg === '~') continue
+    parts.push(seg)
+  }
+  return '/' + parts.join('/')
+}
+
+function getNode(path) {
+  const resolved = resolvePath(path)
+  if (resolved === '/') return root
+  const parts = resolved.split('/').filter(Boolean)
+  let node = root
+  for (const p of parts) {
+    if (!node || node.type !== 'dir') return null
+    node = node.children[p]
+    if (!node) return null
+  }
+  return node
+}
+
+function getParent(path) {
+  const parts = resolvePath(path).split('/').filter(Boolean)
+  const name = parts.pop()
+  let node = root
+  for (const p of parts) {
+    if (!node || node.type !== 'dir') return { node: null, name }
+    node = node.children[p]
+  }
+  return { node, name }
+}
+
+function basename(path) {
+  const parts = resolvePath(path).split('/').filter(Boolean)
+  return parts[parts.length - 1] || '/'
+}
+
+function cloneNode(node) {
+  if (node.type === 'file') return makeFile(node.content)
+  const children = {}
+  for (const k in node.children) children[k] = cloneNode(node.children[k])
+  return makeDir(children)
+}
+
+function unquote(s) { return s.replace(/^["']|["']$/g, '') }
+
+// ---------- 输出 ----------
+const termBody = document.getElementById('termBody')
+const anchor = document.getElementById('anchor')
+const cmdInput = document.getElementById('cmdInput')
+const promptEl = document.getElementById('prompt')
+const history = []
+let histIdx = -1
+
+function promptPath() { return cwd === '/home/user' ? '~' : cwd }
+function renderPrompt() { promptEl.textContent = 'user@linux:' + promptPath() + '$ ' }
+renderPrompt()
+
+function pushOut(text) {
+  const div = document.createElement('div')
+  div.className = 'line out'
+  div.textContent = text === '' ? ' ' : text
+  termBody.insertBefore(div, anchor)
+}
+
+function pushIn(text) {
+  const div = document.createElement('div')
+  div.className = 'line in'
+  div.textContent = 'user@linux:' + promptPath() + '$ ' + text
+  termBody.insertBefore(div, anchor)
+}
+
+function scrollBottom() { termBody.scrollTop = termBody.scrollHeight }
+function focusInput() { cmdInput.focus() }
+
+// ---------- 命令 ----------
+function walk(node, path, results, namePat) {
+  const match = name => !namePat || name.includes(namePat.replace(/[*"]/g, ''))
+  if (path && match(path.split('/').pop())) results.push(path)
+  if (node.type === 'dir') {
+    for (const name of Object.keys(node.children)) {
+      results.push((path || '') + '/' + name)
+      if (node.children[name].type === 'dir') walk(node.children[name], (path || '') + '/' + name, results, namePat)
+    }
+  }
+}
+
+function headTail(args, isHead, out) {
+  const files = []
+  let n = 10
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-n') n = parseInt(args[++i]) || 10
+    else if (args[i].startsWith('-n') && args[i].length > 2) n = parseInt(args[i].slice(2)) || 10
+    else if (!args[i].startsWith('-')) files.push(args[i])
+  }
+  if (!files.length) return (isHead ? 'head' : 'tail') + ': 缺少文件参数'
+  const node = getNode(files[0])
+  if (!node || node.type !== 'file') return (isHead ? 'head' : 'tail') + ': ' + files[0] + ': 没有那个文件或目录'
+  const arr = node.content.split('\n').filter(s => s !== '')
+  return (isHead ? arr.slice(0, n) : arr.slice(-n)).join('\n')
+}
+
+function runCommand(raw) {
+  const tokens = raw.split(/\s+/)
+  const cmd = tokens[0]
+  const args = tokens.slice(1)
+  const out = []
+
+  switch (cmd) {
+    case 'help':
+      out.push('支持的命令:')
+      out.push('  文件: pwd ls cd echo cat touch mkdir rmdir rm cp mv')
+      out.push('  查看: more less head tail grep find wc sort uniq')
+      out.push('  系统: whoami date uname clear history help man sudo')
+      out.push('  提示: echo "内容" > 文件   可把输出写入文件（>> 为追加）')
+      break
+
+    case 'pwd': out.push(cwd); break
+    case 'whoami': out.push('user'); break
+    case 'date': out.push(new Date().toString()); break
+    case 'uname': out.push(args.includes('-a') ? 'Linux sandbox 6.6.0 #1 SMP x86_64 GNU/Linux' : 'Linux'); break
+    case 'history': history.forEach((h, i) => out.push('  ' + (i + 1) + '  ' + h)); break
+    case 'clear': return 'CLEAR'
+    case 'man': out.push((args[0] || '') + ': 模拟环境未提供手册，请查阅文档站'); break
+    case 'sudo': out.push('user 不在 sudoers 文件中，此事将被报告（模拟环境没有权限哦）'); break
+
+    case 'ls': {
+      const flags = args.filter(a => a.startsWith('-'))
+      const paths = args.filter(a => !a.startsWith('-'))
+      const path = paths[0] || cwd
+      const node = getNode(path)
+      if (!node) { out.push("ls: 无法访问 '" + (paths[0] || path) + "': 没有那个文件或目录"); break }
+      const showAll = flags.some(f => f.includes('a'))
+      const long = flags.some(f => f.includes('l'))
+      const fmtSize = n => n.type === 'file' ? String(n.content.length) : '4096'
+      if (node.type === 'file') {
+        out.push(long ? '-rw-r--r-- 1 user user ' + fmtSize(node) + ' ' + basename(path) : basename(path))
+        break
+      }
+      let names = Object.keys(node.children)
+      if (!showAll) names = names.filter(n => !n.startsWith('.'))
+      if (!long) { out.push(names.join('  ')); break }
+      for (const name of names) {
+        const child = node.children[name]
+        const perm = child.type === 'dir' ? 'drwxr-xr-x' : '-rw-r--r--'
+        out.push(perm + ' 1 user user ' + fmtSize(child) + ' ' + name)
+      }
+      break
+    }
+
+    case 'cd': {
+      const target = args[0]
+      if (!target || target === '~') { cwd = '/home/user'; break }
+      const node = getNode(target)
+      if (!node) { out.push('cd: ' + target + ': 没有那个文件或目录'); break }
+      if (node.type !== 'dir') { out.push('cd: ' + target + ': 不是目录'); break }
+      cwd = resolvePath(target)
+      break
+    }
+
+    case 'echo': {
+      const m = raw.match(/^echo\s+(.*?)\s*(>>?)\s*(\S+)$/)
+      if (m) {
+        const [, text, op, target] = m
+        const content = unquote(text)
+        const { node: parent, name } = getParent(target)
+        if (!parent || parent.type !== 'dir') { out.push('echo: ' + target + ': 没有那个文件或目录'); break }
+        const exist = parent.children[name]
+        if (exist && exist.type === 'dir') { out.push('echo: ' + target + ': 是一个目录'); break }
+        if (exist && op === '>>') exist.content += content + '\n'
+        else parent.children[name] = makeFile(content + '\n')
+        break
+      }
+      out.push(unquote(args.join(' ')))
+      break
+    }
+
+    case 'cat': case 'more': case 'less': {
+      if (!args.length) { out.push(cmd + ': 缺少文件参数'); break }
+      for (const arg of args) {
+        const node = getNode(arg)
+        if (!node) { out.push(cmd + ': ' + arg + ': 没有那个文件或目录'); continue }
+        if (node.type === 'dir') { out.push(cmd + ': ' + arg + ': 是一个目录'); continue }
+        out.push(node.content.replace(/\n$/, ''))
+      }
+      break
+    }
+
+    case 'touch': {
+      if (!args.length) { out.push('touch: 缺少文件参数'); break }
+      for (const arg of args) {
+        const { node: parent, name } = getParent(arg)
+        if (!parent || parent.type !== 'dir') { out.push('touch: ' + arg + ': 没有那个文件或目录'); continue }
+        if (!parent.children[name]) parent.children[name] = makeFile()
+        else parent.children[name].mtime = new Date()
+      }
+      break
+    }
+
+    case 'mkdir': {
+      const paths = args.filter(a => !a.startsWith('-'))
+      if (!paths.length) { out.push('mkdir: 缺少目录参数'); break }
+      for (const arg of paths) {
+        const { node: parent, name } = getParent(arg)
+        if (!parent || parent.type !== 'dir') { out.push("mkdir: 无法创建目录 '" + arg + "': 没有那个文件或目录"); continue }
+        if (parent.children[name]) { out.push("mkdir: 无法创建目录 '" + arg + "': 文件已存在"); continue }
+        parent.children[name] = makeDir()
+      }
+      break
+    }
+
+    case 'rmdir': {
+      if (!args.length) { out.push('rmdir: 缺少目录参数'); break }
+      for (const arg of args) {
+        const { node: parent, name } = getParent(arg)
+        const node = parent && parent.children[name]
+        if (!node) { out.push("rmdir: 删除 '" + arg + "' 失败: 没有那个文件或目录"); continue }
+        if (node.type !== 'dir') { out.push("rmdir: 删除 '" + arg + "' 失败: 不是目录"); continue }
+        if (Object.keys(node.children).length) { out.push("rmdir: 删除 '" + arg + "' 失败: 目录非空"); continue }
+        delete parent.children[name]
+      }
+      break
+    }
+
+    case 'rm': {
+      const flags = args.filter(a => a.startsWith('-'))
+      const paths = args.filter(a => !a.startsWith('-'))
+      if (!paths.length) { out.push('rm: 缺少操作数'); break }
+      const recursive = flags.some(f => f.includes('r') || f.includes('R'))
+      for (const arg of paths) {
+        const { node: parent, name } = getParent(arg)
+        const node = parent && parent.children[name]
+        if (!node) { out.push("rm: 无法删除 '" + arg + "': 没有那个文件或目录"); continue }
+        if (node.type === 'dir' && !recursive) { out.push("rm: 无法删除 '" + arg + "': 是一个目录（使用 rm -r）"); continue }
+        delete parent.children[name]
+      }
+      break
+    }
+
+    case 'cp': {
+      const flags = args.filter(a => a.startsWith('-'))
+      const paths = args.filter(a => !a.startsWith('-'))
+      if (paths.length < 2) { out.push('cp: 缺少源文件或目标文件'); break }
+      const [srcArg, dstArg] = paths
+      const src = getNode(srcArg)
+      if (!src) { out.push("cp: '" + srcArg + "': 没有那个文件或目录"); break }
+      const recursive = flags.some(f => f.includes('r') || f.includes('R'))
+      if (src.type === 'dir' && !recursive) { out.push("cp: 略过目录 '" + srcArg + "'（使用 cp -r）"); break }
+      const dst = getNode(dstArg)
+      if (dst && dst.type === 'dir') { dst.children[basename(srcArg)] = cloneNode(src); break }
+      const { node: parent, name } = getParent(dstArg)
+      if (!parent || parent.type !== 'dir') { out.push("cp: '" + dstArg + "': 没有那个文件或目录"); break }
+      parent.children[name] = cloneNode(src)
+      break
+    }
+
+    case 'mv': {
+      if (args.length < 2) { out.push('mv: 缺少源文件或目标文件'); break }
+      const [srcArg, dstArg] = args
+      const { node: srcParent, name: srcName } = getParent(srcArg)
+      const src = srcParent && srcParent.children[srcName]
+      if (!src) { out.push("mv: '" + srcArg + "': 没有那个文件或目录"); break }
+      const dst = getNode(dstArg)
+      if (dst && dst.type === 'dir') {
+        dst.children[srcName] = src
+      } else {
+        const { node: parent, name } = getParent(dstArg)
+        if (!parent || parent.type !== 'dir') { out.push("mv: '" + dstArg + "': 没有那个文件或目录"); return out.join('\n') }
+        parent.children[name] = src
+      }
+      delete srcParent.children[srcName]
+      break
+    }
+
+    case 'head': { const r = headTail(args, true); if (r !== undefined) out.push(r); break }
+    case 'tail': { const r = headTail(args, false); if (r !== undefined) out.push(r); break }
+
+    case 'grep': {
+      const flags = args.filter(a => a.startsWith('-'))
+      const rest = args.filter(a => !a.startsWith('-'))
+      if (rest.length < 2) { out.push('grep: 用法: grep [-n] "模式" 文件'); break }
+      const [pattern, ...files] = rest
+      const showNum = flags.some(f => f.includes('n'))
+      const ignoreCase = flags.some(f => f.includes('i'))
+      for (const f of files) {
+        const node = getNode(f)
+        if (!node || node.type !== 'file') { out.push('grep: ' + f + ': 没有那个文件或目录'); continue }
+        node.content.split('\n').forEach((line, i) => {
+          const hit = ignoreCase
+            ? line.toLowerCase().includes(pattern.toLowerCase())
+            : line.includes(pattern)
+          if (hit) out.push(showNum ? (i + 1) + ':' + line : line)
+        })
+      }
+      break
+    }
+
+    case 'find': {
+      const startArg = args[0] || '.'
+      const nameIdx = args.indexOf('-name')
+      const namePat = nameIdx >= 0 ? args[nameIdx + 1] : null
+      const startNode = getNode(startArg)
+      if (!startNode) { out.push("find: '" + startArg + "': 没有那个文件或目录"); break }
+      const base = resolvePath(startArg)
+      const results = []
+      walk(startNode, base === '/' ? '' : base, results, namePat)
+      results.forEach(r => out.push(r === '' ? '/' : r))
+      break
+    }
+
+    case 'wc': {
+      const flags = args.filter(a => a.startsWith('-'))
+      const files = args.filter(a => !a.startsWith('-'))
+      if (!files.length) { out.push('wc: 缺少文件参数'); break }
+      for (const f of files) {
+        const node = getNode(f)
+        if (!node || node.type !== 'file') { out.push('wc: ' + f + ': 没有那个文件或目录'); continue }
+        const content = node.content
+        const l = content.split('\n').filter((s, i, arr) => s || i < arr.length - 1).length
+        const w = content.split(/\s+/).filter(Boolean).length
+        const c = content.length
+        if (flags.some(x => x.includes('l'))) out.push(l + ' ' + basename(f))
+        else if (flags.some(x => x.includes('w'))) out.push(w + ' ' + basename(f))
+        else if (flags.some(x => x.includes('c'))) out.push(c + ' ' + basename(f))
+        else out.push(l + ' ' + w + ' ' + c + ' ' + basename(f))
+      }
+      break
+    }
+
+    case 'sort': {
+      const flags = args.filter(a => a.startsWith('-'))
+      const files = args.filter(a => !a.startsWith('-'))
+      if (!files.length) { out.push('sort: 缺少文件参数'); break }
+      const node = getNode(files[0])
+      if (!node || node.type !== 'file') { out.push('sort: ' + files[0] + ': 没有那个文件或目录'); break }
+      let arr = node.content.split('\n').filter(s => s !== '')
+      arr.sort()
+      if (flags.some(f => f.includes('r'))) arr.reverse()
+      out.push(arr.join('\n'))
+      break
+    }
+
+    case 'uniq': {
+      const files = args.filter(a => !a.startsWith('-'))
+      if (!files.length) { out.push('uniq: 缺少文件参数'); break }
+      const node = getNode(files[0])
+      if (!node || node.type !== 'file') { out.push('uniq: ' + files[0] + ': 没有那个文件或目录'); break }
+      const res = []
+      for (const line of node.content.split('\n').filter(s => s !== '')) {
+        if (res[res.length - 1] !== line) res.push(line)
+      }
+      out.push(res.join('\n'))
+      break
+    }
+
+    default:
+      out.push(cmd + ': 命令未找到（输入 help 查看支持的命令）')
+  }
+  return out.join('\n')
+}
+
+cmdInput.addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') {
+    const raw = cmdInput.value.trim()
+    if (!raw) return
+    pushIn(raw)
+    history.push(raw)
+    histIdx = history.length
+    cmdInput.value = ''
+    const result = runCommand(raw)
+    if (result === 'CLEAR') {
+      document.querySelectorAll('#termBody .line.out, #termBody .line.in').forEach(el => el.remove())
+    } else if (result !== '') {
+      pushOut(result)
+    }
+    renderPrompt()
+    scrollBottom()
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    if (histIdx > 0) { histIdx--; cmdInput.value = history[histIdx] }
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    if (histIdx < history.length - 1) { histIdx++; cmdInput.value = history[histIdx] }
+    else { histIdx = history.length; cmdInput.value = '' }
+  }
+})
+</script>
+</body>
+</html>
