@@ -289,7 +289,7 @@ function pushIn(text) {
 }
 
 function scrollBottom() { termBody.scrollTop = termBody.scrollHeight }
-function focusInput() { cmdInput.focus() }
+function focusInput() { (editorMode && editorMode.imeInput ? editorMode.imeInput : cmdInput).focus() }
 
 // ================= 命令集合 =================
 const CMD_LIST = ['help','pwd','ls','cd','echo','cat','touch','mkdir','rmdir','rm','cp','mv',
@@ -906,9 +906,32 @@ function openEditor(fname, cmd) {
   const area = document.createElement('div')
   area.id = 'vimArea'
   termBody.appendChild(area)
+  // 隐藏输入框：接收输入法组合结果（中文/粘贴的多字符文本）
+  const ime = document.createElement('input')
+  ime.id = 'imeInput'
+  ime.type = 'text'
+  ime.autocomplete = 'off'
+  ime.style.cssText = 'position:absolute;left:-9999px;width:1px;height:1px;opacity:0;'
+  termBody.appendChild(ime)
+  ime.addEventListener('input', onImeInput)
+  editorMode.imeInput = ime
   renderEditor()
   document.addEventListener('keydown', editorKeyHandler, true)
+  ime.focus()
   return 'EDITOR_STARTED'
+}
+
+function onImeInput(e) {
+  const v = editorMode
+  if (!v || e.isComposing) return
+  const text = e.target.value
+  if (!text) return
+  e.target.value = ''
+  const line = v.lines[v.row]
+  v.lines[v.row] = line.slice(0, v.col) + text + line.slice(v.col)
+  v.col += text.length
+  v.modified = true
+  renderEditor()
 }
 
 function renderEditor() {
@@ -972,6 +995,7 @@ function exitEditor() {
   document.removeEventListener('keydown', editorKeyHandler, true)
   const area = document.getElementById('vimArea')
   if (area) area.remove()
+  if (editorMode && editorMode.imeInput) editorMode.imeInput.remove()
   editorMode = null
   const inputLine = document.querySelector('.input-line')
   if (inputLine) inputLine.style.display = ''
@@ -980,10 +1004,14 @@ function exitEditor() {
 
 function editorKeyHandler(e) {
   if (!editorMode) return
-  e.preventDefault()
-  e.stopPropagation()
   const v = editorMode
   const key = e.key
+  // 输入法组合过程中完全交给浏览器处理
+  if (e.isComposing || key === 'Process') return
+  // 插入模式下的可打印字符：交给隐藏输入框接收（中英文、粘贴通用）
+  if (v.mode === 'insert' && v.cmdline === null && key.length === 1 && !e.ctrlKey && !e.altKey) return
+  e.preventDefault()
+  e.stopPropagation()
 
   // 命令行模式（输入 : 后）
   if (v.cmdline !== null) {
@@ -1022,11 +1050,6 @@ function editorKeyHandler(e) {
     else if (key === 'ArrowRight') { if (v.col < curLine.length) v.col++ }
     else if (key === 'ArrowUp') { if (v.row > 0) { v.row--; v.col = Math.min(v.col, v.lines[v.row].length) } }
     else if (key === 'ArrowDown') { if (v.row < v.lines.length - 1) { v.row++; v.col = Math.min(v.col, v.lines[v.row].length) } }
-    else if (key.length === 1) {
-      v.lines[v.row] = curLine.slice(0, v.col) + key + curLine.slice(v.col)
-      v.col++
-      v.modified = true
-    }
     renderEditor()
     return
   }
@@ -1131,6 +1154,7 @@ function commonPrefix(strs) {
 
 // ================= 键盘事件 =================
 cmdInput.addEventListener('keydown', function(e) {
+  if (e.isComposing) return
   if (e.key === 'Tab') { onTab(e); return }
   if (e.ctrlKey && (e.key === 'l' || e.key === 'L')) {
     e.preventDefault()
