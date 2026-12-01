@@ -55,6 +55,9 @@
   .prompt { color: #7aa2f7; font-weight: bold; }
   .dir-name { color: #7aa2f7; font-weight: bold; }
   .exec-name { color: #9ece6a; font-weight: bold; }
+  #vimArea { white-space: pre; font-family: inherit; line-height: 1.5; color: #c0caf5; }
+  .vim-cursor { background: #9ece6a; color: #1a1b26; }
+  .vim-status { color: #a9b1d6; }
   .cmd-input {
     background: transparent;
     border: none;
@@ -100,6 +103,7 @@
 <div class="tips">
   <b>练习建议：</b>先从 ls、pwd、cd、cat test.txt 开始；<br>
   进阶试试权限命令：chmod 755 a.txt、ls -l 查看权限变化，以及用 sudo 提权修改 /etc 下的文件；<br>
+  编辑器练习：vim a.txt，按 i 输入内容，Esc 退出，:wq 保存退出；<br>
   虚拟文件系统里预置了练习文件，随便折腾不会损坏任何真实数据，刷新页面即还原。
 </div>
 
@@ -292,7 +296,7 @@ const CMD_LIST = ['help','pwd','ls','cd','echo','cat','touch','mkdir','rmdir','r
   'more','less','head','tail','grep','find','wc','sort','uniq','chmod','chown','chgrp',
   'who','whoami','su','sudo','passwd','ps','top','kill','df','du','free','uptime','uname',
   'date','cal','ping','curl','wget','ssh','scp','ftp','netstat','ifconfig','ip','tar',
-  'clear','history','which','hostname','man']
+  'clear','history','which','hostname','man','vim','vi','nano']
 
 function fmtSize(node) { return node.type === 'file' ? String(node.content.length) : '4096' }
 function fmtDate(d) {
@@ -372,7 +376,8 @@ function runCommand(raw, asRoot) {
       out.push('  权限: chmod chown chgrp sudo su passwd')
       out.push('  系统: who whoami ps top kill df du free uptime uname date cal which hostname')
       out.push('  网络: ping curl wget ssh scp ftp netstat ifconfig ip')
-      out.push('  工具: tar clear history help man')
+      out.push('  工具: tar clear history help man vim')
+      out.push('  编辑器: vim 文件 — i 插入，Esc 退出插入，:w 保存，:q 退出，:wq 保存退出，:q! 放弃')
       out.push('  提示: echo "内容" > 文件（>> 追加）；Tab 补全路径；↑↓ 翻阅历史')
       break
 
@@ -831,6 +836,10 @@ function runCommand(raw, asRoot) {
     }
     case 'ssh': case 'scp': case 'ftp': out.push(unsupported(cmd)); break
 
+    case 'vim': case 'vi': case 'nano': {
+      return openEditor(args[0], cmd)
+    }
+
     case 'tar': {
       const flags = args.filter(a => a.startsWith('-'))[0] || ''
       const rest = args.filter(a => !a.startsWith('-'))
@@ -873,6 +882,191 @@ function runCommand(raw, asRoot) {
       out.push('bash: ' + cmd + ': command not found（输入 help 查看支持的命令）')
   }
   return out.join('\n')
+}
+
+// ================= 简化版 vim 编辑器 =================
+let editorMode = null
+
+function openEditor(fname, cmd) {
+  if (!fname) return cmd + ': 用法: ' + cmd + ' 文件名'
+  const node = getNode(fname)
+  if (node && node.type === 'dir') return cmd + ': ' + fname + ': Is a directory'
+  if (node && !canRead(node, false)) return cmd + ': ' + fname + ': Permission denied'
+  const content = node ? node.content : ''
+  const lines = content === '' ? [''] : content.replace(/\n$/, '').split('\n')
+  editorMode = {
+    fname, node, lines,
+    row: 0, col: 0, mode: 'normal',
+    modified: false,
+    message: '"' + fname + '"' + (node ? '' : ' [New File]'),
+    cmdline: null, pending: ''
+  }
+  const inputLine = document.querySelector('.input-line')
+  if (inputLine) inputLine.style.display = 'none'
+  const area = document.createElement('div')
+  area.id = 'vimArea'
+  termBody.appendChild(area)
+  renderEditor()
+  document.addEventListener('keydown', editorKeyHandler, true)
+  return 'EDITOR_STARTED'
+}
+
+function renderEditor() {
+  const area = document.getElementById('vimArea')
+  if (!area) return
+  const v = editorMode
+  let html = ''
+  for (let i = 0; i < v.lines.length; i++) {
+    const line = v.lines[i]
+    if (i === v.row) {
+      const c = Math.min(v.col, line.length)
+      const before = escapeHtml(line.slice(0, c))
+      const curChar = line.slice(c, c + 1)
+      const cur = escapeHtml(curChar === '' ? ' ' : curChar)
+      const after = escapeHtml(line.slice(c + 1))
+      html += before + '<span class="vim-cursor">' + cur + '</span>' + after + '\n'
+    } else {
+      html += escapeHtml(line) + '\n'
+    }
+  }
+  // 补 ~ 空行，贴近真实 vim 观感
+  const filler = Math.max(0, 6 - v.lines.length)
+  for (let i = 0; i < filler; i++) html += '~\n'
+  let status
+  if (v.cmdline !== null) status = ':' + escapeHtml(v.cmdline)
+  else if (v.mode === 'insert') status = '-- INSERT --'
+  else status = escapeHtml(v.message || '')
+  html += '<span class="vim-status">' + status + '</span>'
+  area.innerHTML = html
+  termBody.scrollTop = termBody.scrollHeight
+}
+
+function editorSave(v) {
+  const content = v.lines.join('\n') + '\n'
+  if (v.node && v.node.type === 'file') {
+    v.node.content = content
+    v.node.mtime = new Date()
+  } else {
+    const { node: parent, name } = getParent(v.fname)
+    if (parent && parent.type === 'dir') {
+      parent.children[name] = makeFile(content)
+      v.node = parent.children[name]
+    }
+  }
+  v.modified = false
+  v.message = '"' + v.fname + '" ' + v.lines.length + 'L, ' + content.length + 'C written'
+}
+
+function editorExec(v, cmd) {
+  if (cmd === 'w') { editorSave(v); return }
+  if (cmd === 'q') {
+    if (v.modified) { v.message = 'No write since last change (add ! to override)'; return }
+    exitEditor(); return
+  }
+  if (cmd === 'q!') { exitEditor(); return }
+  if (cmd === 'wq' || cmd === 'x') { editorSave(v); exitEditor(); return }
+  v.message = 'Not an editor command: ' + cmd
+}
+
+function exitEditor() {
+  document.removeEventListener('keydown', editorKeyHandler, true)
+  const area = document.getElementById('vimArea')
+  if (area) area.remove()
+  editorMode = null
+  const inputLine = document.querySelector('.input-line')
+  if (inputLine) inputLine.style.display = ''
+  cmdInput.focus()
+}
+
+function editorKeyHandler(e) {
+  if (!editorMode) return
+  e.preventDefault()
+  e.stopPropagation()
+  const v = editorMode
+  const key = e.key
+
+  // 命令行模式（输入 : 后）
+  if (v.cmdline !== null) {
+    if (key === 'Enter') { const c = v.cmdline; v.cmdline = null; editorExec(v, c) }
+    else if (key === 'Escape') { v.cmdline = null; v.message = '' }
+    else if (key === 'Backspace') v.cmdline = v.cmdline.slice(0, -1)
+    else if (key.length === 1) v.cmdline += key
+    renderEditor()
+    return
+  }
+
+  const curLine = v.lines[v.row]
+
+  if (v.mode === 'insert') {
+    if (key === 'Escape') {
+      v.mode = 'normal'
+      v.message = ''
+    } else if (key === 'Backspace') {
+      if (v.col > 0) {
+        v.lines[v.row] = curLine.slice(0, v.col - 1) + curLine.slice(v.col)
+        v.col--
+      } else if (v.row > 0) {
+        v.col = v.lines[v.row - 1].length
+        v.lines[v.row - 1] += curLine
+        v.lines.splice(v.row, 1)
+        v.row--
+      }
+      v.modified = true
+    } else if (key === 'Enter') {
+      v.lines[v.row] = curLine.slice(0, v.col)
+      v.lines.splice(v.row + 1, 0, curLine.slice(v.col))
+      v.row++
+      v.col = 0
+      v.modified = true
+    } else if (key === 'ArrowLeft') { if (v.col > 0) v.col-- }
+    else if (key === 'ArrowRight') { if (v.col < curLine.length) v.col++ }
+    else if (key === 'ArrowUp') { if (v.row > 0) { v.row--; v.col = Math.min(v.col, v.lines[v.row].length) } }
+    else if (key === 'ArrowDown') { if (v.row < v.lines.length - 1) { v.row++; v.col = Math.min(v.col, v.lines[v.row].length) } }
+    else if (key.length === 1) {
+      v.lines[v.row] = curLine.slice(0, v.col) + key + curLine.slice(v.col)
+      v.col++
+      v.modified = true
+    }
+    renderEditor()
+    return
+  }
+
+  // 普通模式
+  const move = (dr, dc) => {
+    v.row = Math.max(0, Math.min(v.lines.length - 1, v.row + dr))
+    v.col = Math.max(0, Math.min(v.lines[v.row].length, v.col + dc))
+  }
+  if (key === 'i') { v.mode = 'insert'; v.pending = '' }
+  else if (key === 'a') { v.col = Math.min(v.col + 1, curLine.length); v.mode = 'insert'; v.pending = '' }
+  else if (key === 'o') {
+    v.lines.splice(v.row + 1, 0, '')
+    v.row++; v.col = 0; v.mode = 'insert'
+    v.modified = true; v.pending = ''
+  }
+  else if (key === ':') { v.cmdline = ''; v.pending = '' }
+  else if (key === 'x') {
+    if (v.col < curLine.length) {
+      v.lines[v.row] = curLine.slice(0, v.col) + curLine.slice(v.col + 1)
+      v.modified = true
+    }
+    v.pending = ''
+  }
+  else if (key === 'd') {
+    if (v.pending === 'd') {
+      v.lines.splice(v.row, 1)
+      if (!v.lines.length) v.lines = ['']
+      v.row = Math.min(v.row, v.lines.length - 1)
+      v.col = Math.min(v.col, v.lines[v.row].length)
+      v.modified = true
+      v.pending = ''
+    } else v.pending = 'd'
+  }
+  else if (key === 'h' || key === 'ArrowLeft') { move(0, -1); v.pending = '' }
+  else if (key === 'l' || key === 'ArrowRight') { move(0, 1); v.pending = '' }
+  else if (key === 'j' || key === 'ArrowDown') { move(1, 0); v.pending = '' }
+  else if (key === 'k' || key === 'ArrowUp') { move(-1, 0); v.pending = '' }
+  else v.pending = ''
+  renderEditor()
 }
 
 // ================= Tab 补全 =================
@@ -960,6 +1154,8 @@ cmdInput.addEventListener('keydown', function(e) {
     const result = runCommand(raw, false)
     if (result === 'CLEAR') {
       document.querySelectorAll('#termBody .line.out, #termBody .line.in, #termBody .line.err').forEach(el => el.remove())
+    } else if (result === 'EDITOR_STARTED') {
+      // 编辑器已接管界面，无需输出
     } else if (result !== '') {
       result.split('\n').forEach(l => pushOut(l))
     }
