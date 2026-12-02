@@ -102,9 +102,11 @@
 
 <div class="tips">
   <b>练习建议：</b>先从 ls、pwd、cd、cat test.txt 开始；<br>
-  进阶试试权限命令：chmod 755 a.txt、ls -l 查看权限变化，以及用 sudo 提权修改 /etc 下的文件；<br>
+  日志分析（重点）：more /var/log/system.log 分页看日志，grep ERROR /var/log/system.log 筛错误，grep -n Failed /var/log/auth.log 找暴力破解记录；<br>
+  真实场景：cat /var/log/nginx/access.log 看网站访问日志，grep " 404 " /var/log/nginx/access.log 找失效请求，grep bash /etc/passwd 找可登录用户；<br>
+  进阶权限：chmod 755 a.txt、ls -l 查看权限变化，用 sudo 提权读取 /etc/shadow；<br>
   编辑器练习：vim a.txt，按 i 输入内容，Esc 退出，:wq 保存退出；<br>
-  虚拟文件系统里预置了练习文件，随便折腾不会损坏任何真实数据，刷新页面即还原。
+  预置了练习文件（成绩表 scores.txt、单词表 fruits.txt、系统日志、nginx 日志等），随便折腾不会损坏任何真实数据，刷新页面即还原。
 </div>
 
 <script>
@@ -122,24 +124,208 @@ function makeDir(children, mode, owner, group) {
 const root = makeDir({
   home: makeDir({
     user: makeDir({
-      'test.txt': makeFile('hello linux\nthis is a test file\npractice makes perfect\n'),
-      'notes.txt': makeFile('Linux 学习笔记\nls - 列出目录内容\ncd - 切换目录\npwd - 显示当前路径\n'),
-      'fruits.txt': makeFile('apple\nbanana\napple\ncherry\nbanana\napple\n'),
+      'test.txt': makeFile(
+        'hello linux\n' +
+        'this is a test file\n' +
+        'practice makes perfect\n' +
+        'the quick brown fox jumps over the lazy dog\n' +
+        'Linux is a free and open source operating system\n' +
+        'the root user home directory is /root\n' +
+        'ERROR: something went wrong\n' +
+        'WARN: check your configuration\n' +
+        'INFO: everything is fine\n' +
+        'grep is used to search text in files\n' +
+        'head shows the first lines of a file\n' +
+        'tail shows the last lines of a file\n' +
+        'keep calm and learn linux\n' +
+        'the end of the file\n'),
+      'notes.txt': makeFile(
+        'Linux 学习笔记\n' +
+        '==============================\n' +
+        '一、文件与目录\n' +
+        'ls      列出目录内容（ls -l 看详情，ls -a 看隐藏文件）\n' +
+        'cd      切换目录（cd .. 返回上级，cd ~ 回家目录）\n' +
+        'pwd     显示当前所在路径\n' +
+        'mkdir   创建目录\n' +
+        'touch   创建空文件\n' +
+        'cp      复制文件\n' +
+        'mv      移动或重命名\n' +
+        'rm      删除文件（危险操作，先想清楚）\n' +
+        '二、查看文件\n' +
+        'cat     一次性显示整个文件\n' +
+        'more    分页查看（空格翻页，q 退出）\n' +
+        'head    看文件开头（head -n 5 文件）\n' +
+        'tail    看文件结尾（tail -n 5 文件）\n' +
+        'wc      统计行数（wc -l 文件）\n' +
+        '三、搜索与排序\n' +
+        'grep    按关键词搜索（grep ERROR /var/log/system.log）\n' +
+        'sort    排序（sort -r 倒序）\n' +
+        'uniq    去除相邻重复行\n' +
+        'find    按名字找文件（find / -name notes.txt）\n' +
+        '四、权限\n' +
+        'chmod   修改权限（chmod 755 文件）\n' +
+        'sudo    临时用管理员身份执行\n' +
+        '==============================\n' +
+        '坚持每天练习，命令自然就记住了。\n'),
+      'fruits.txt': makeFile(
+        'apple\nbanana\napple\ncherry\nbanana\napple\ngrape\norange\n' +
+        'banana\ngrape\napple\nwatermelon\norange\napple\npeach\ngrape\n'),
+      'scores.txt': makeFile(
+        'zhangsan 85\nlisi 92\nwangwu 78\nzhaoliu 66\nsunqi 92\n' +
+        'zhouba 55\nwujiu 78\nzhengshi 88\nqianyi 92\nliuer 43\n'),
       docs: makeDir({
-        'readme.md': makeFile('# 文档目录\n这里存放一些练习用的文档。\n'),
-        'todo.txt': makeFile('1. 学习 ls 命令\n2. 学习 cd 命令\n3. 复习 grep 命令\n')
+        'readme.md': makeFile(
+          '# 文档目录\n\n这里存放练习用的文档。\n\n' +
+          '## 推荐练习\n\n' +
+          '1. `cat ../notes.txt` —— 查看学习笔记\n' +
+          '2. `grep "sort" ../notes.txt` —— 在笔记里搜索 sort\n' +
+          '3. `wc -l ../notes.txt` —— 统计笔记有多少行\n' +
+          '4. `more /var/log/system.log` —— 分页查看系统日志\n' +
+          '5. `head -n 5 /etc/passwd` —— 看 passwd 前 5 行\n\n' +
+          '随便折腾，刷新页面即可还原。\n'),
+        'todo.txt': makeFile(
+          '1. 学习 ls 命令 [完成]\n' +
+          '2. 学习 cd 命令 [完成]\n' +
+          '3. 学习 cat / more / head / tail\n' +
+          '4. 复习 grep：grep ERROR /var/log/system.log\n' +
+          '5. 学习 sort 和 uniq：sort ../fruits.txt\n' +
+          '6. 学习 chmod 权限管理\n' +
+          '7. 挑战：找出所有用 bash 登录的用户：grep bash /etc/passwd\n' +
+          '8. 挑战：统计日志里有多少条 ERROR：grep ERROR /var/log/system.log | wc -l\n')
       }),
-      downloads: makeDir()
+      downloads: makeDir({
+        'poem.txt': makeFile(
+          '静夜思\n\n床前明月光，疑是地上霜。\n举头望明月，低头思故乡。\n\n' +
+          '春晓\n\n春眠不觉晓，处处闻啼鸟。\n夜来风雨声，花落知多少。\n')
+      })
     })
   }),
   etc: makeDir({
-    'hosts': makeFile('127.0.0.1 localhost\n::1 localhost\n', 0o644, 'root', 'root'),
-    'passwd': makeFile('root:x:0:0:root:/root:/bin/bash\nuser:x:1000:1000:user:/home/user:/bin/bash\n', 0o644, 'root', 'root'),
-    'shadow': makeFile('root:*:19000:0:99999:7:::\nuser:*:19000:0:99999:7:::\n', 0o640, 'root', 'root')
+    'hosts': makeFile(
+      '127.0.0.1 localhost\n127.0.1.1 linux\n' +
+      '::1 ip6-localhost ip6-loopback\nfe00::0 ip6-localnet\n' +
+      'ff00::0 ip6-mcastprefix\nff02::1 ip6-allnodes\nff02::2 ip6-allrouters\n\n' +
+      '192.168.1.10 gateway\n192.168.1.20 fileserver\n192.168.1.30 printer\n',
+      0o644, 'root', 'root'),
+    'os-release': makeFile(
+      'PRETTY_NAME="Ubuntu 22.04.4 LTS"\nNAME="Ubuntu"\nVERSION_ID="22.04"\n' +
+      'VERSION="22.04.4 LTS (Jammy Jellyfish)"\nVERSION_CODENAME=jammy\n' +
+      'ID=ubuntu\nID_LIKE=debian\nHOME_URL="https://www.ubuntu.com/"\n' +
+      'SUPPORT_URL="https://help.ubuntu.com/"\n',
+      0o644, 'root', 'root'),
+    'passwd': makeFile(
+      'root:x:0:0:root:/root:/bin/bash\n' +
+      'daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n' +
+      'bin:x:2:2:bin:/bin:/usr/sbin/nologin\n' +
+      'sys:x:3:3:sys:/dev:/usr/sbin/nologin\n' +
+      'sync:x:4:65534:sync:/bin:/bin/sync\n' +
+      'games:x:5:60:games:/usr/games:/usr/sbin/nologin\n' +
+      'man:x:6:12:man:/var/cache/man:/usr/sbin/nologin\n' +
+      'lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\n' +
+      'mail:x:8:8:mail:/var/mail:/usr/sbin/nologin\n' +
+      'news:x:9:9:news:/var/spool/news:/usr/sbin/nologin\n' +
+      'proxy:x:13:13:proxy:/bin:/usr/sbin/nologin\n' +
+      'www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\n' +
+      'backup:x:34:34:backup:/var/backups:/usr/sbin/nologin\n' +
+      'list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\n' +
+      'nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n' +
+      'systemd-network:x:100:102:systemd Network Management:/run/systemd:/usr/sbin/nologin\n' +
+      'messagebus:x:102:105::/nonexistent:/usr/sbin/nologin\n' +
+      'syslog:x:103:109::/home/syslog:/usr/sbin/nologin\n' +
+      'mysql:x:104:112:MySQL Server:/nonexistent:/bin/false\n' +
+      'redis:x:105:113::/var/lib/redis:/usr/sbin/nologin\n' +
+      'sshd:x:106:65534::/run/sshd:/usr/sbin/nologin\n' +
+      'user:x:1000:1000:user,,,:/home/user:/bin/bash\n',
+      0o644, 'root', 'root'),
+    'group': makeFile(
+      'root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nadm:x:4:syslog,user\n' +
+      'tty:x:5:\ndisk:x:6:\nsudo:x:27:user\nwww-data:x:33:\n' +
+      'mysql:x:112:\nredis:x:113:\nuser:x:1000:\n',
+      0o644, 'root', 'root'),
+    'shadow': makeFile(
+      'root:*:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n' +
+      'bin:*:19000:0:99999:7:::\nsys:*:19000:0:99999:7:::\n' +
+      'nobody:*:19000:0:99999:7:::\nmysql:!:19000:0:99999:7:::\n' +
+      'user:$6$xyz$Ab3dEf5gH7jK9lM1nP3qR5sT7uV9wX:19000:0:99999:7:::\n' +
+      'sshd:*:19000:0:99999:7:::\n',
+      0o640, 'root', 'root')
   }, 0o755, 'root', 'root'),
   var: makeDir({
     log: makeDir({
-      'system.log': makeFile('[INFO] system boot\n[WARN] disk space low\n[INFO] service started\n[ERROR] connection failed\n[INFO] backup completed\n', 0o644, 'root', 'root')
+      'system.log': makeFile(
+        'Nov 28 06:12:01 linux systemd[1]: Starting Daily apt download activities...\n' +
+        'Nov 28 06:12:03 linux systemd[1]: [INFO] apt update finished, 3 packages can be upgraded\n' +
+        'Nov 28 06:25:10 linux kernel: [INFO] eth0 link up, 1000 Mbps full duplex\n' +
+        'Nov 28 07:02:44 linux CRON[812]: (root) CMD (run-parts /etc/cron.hourly)\n' +
+        'Nov 28 08:15:22 linux systemd[1]: [INFO] Starting nginx web server...\n' +
+        'Nov 28 08:15:23 linux systemd[1]: [INFO] nginx.service started successfully\n' +
+        'Nov 28 09:31:07 linux kernel: [WARN] CPU temperature above threshold (78C)\n' +
+        'Nov 28 09:31:30 linux kernel: [INFO] CPU temperature back to normal (62C)\n' +
+        'Nov 28 10:05:19 linux dhclient[433]: [INFO] DHCPACK of 192.168.1.100 from 192.168.1.1\n' +
+        'Nov 28 11:47:56 linux systemd[1]: [WARN] disk space low on /var (87% used)\n' +
+        'Nov 28 12:03:11 linux nginx[620]: [INFO] worker process 621 exited with code 0\n' +
+        'Nov 28 13:22:40 linux kernel: [ERROR] EXT4-fs error (device sda1): inode checksum mismatch\n' +
+        'Nov 28 13:22:41 linux kernel: [WARN] remounting filesystem read-only\n' +
+        'Nov 28 13:25:02 linux systemd[1]: [ERROR] backup.service failed with result exit-code\n' +
+        'Nov 28 13:25:03 linux systemd[1]: [INFO] backup.service scheduled restart in 30s\n' +
+        'Nov 28 13:25:35 linux systemd[1]: [INFO] backup.service started successfully after retry\n' +
+        'Nov 28 14:10:18 linux sshd[1044]: [INFO] server listening on 0.0.0.0 port 22\n' +
+        'Nov 28 15:44:29 linux systemd[1]: [WARN] mysql.service watchdog timeout 90s\n' +
+        'Nov 28 15:44:59 linux systemd[1]: [ERROR] mysql.service main process exited, code=killed\n' +
+        'Nov 28 15:45:00 linux systemd[1]: [INFO] mysql.service auto-restarting\n' +
+        'Nov 28 15:45:06 linux systemd[1]: [INFO] mysql.service started successfully\n' +
+        'Nov 28 17:30:00 linux CRON[2011]: (user) CMD (/home/user/backup.sh)\n' +
+        'Nov 28 17:30:12 linux backup.sh[2012]: [INFO] backup completed, 1.2GB archived\n' +
+        'Nov 28 19:08:33 linux kernel: [WARN] possible SYN flooding on port 80, sending cookies\n' +
+        'Nov 28 21:15:47 linux systemd[1]: [INFO] starting system log rotation\n' +
+        'Nov 28 21:15:48 linux systemd[1]: [INFO] logrotate.service succeeded\n' +
+        'Nov 28 23:59:59 linux systemd[1]: [INFO] daily cleanup of temporary directories done\n',
+        0o644, 'root', 'root'),
+      'auth.log': makeFile(
+        'Nov 28 08:01:12 linux sshd[801]: Accepted password for user from 192.168.1.5 port 51234 ssh2\n' +
+        'Nov 28 08:01:12 linux sshd[801]: pam_unix(sshd:session): session opened for user user\n' +
+        'Nov 28 09:14:03 linux sshd[923]: Failed password for invalid user admin from 45.132.10.66 port 2201 ssh2\n' +
+        'Nov 28 09:14:05 linux sshd[923]: Failed password for invalid user admin from 45.132.10.66 port 2203 ssh2\n' +
+        'Nov 28 09:14:08 linux sshd[923]: Failed password for invalid user root from 45.132.10.66 port 2205 ssh2\n' +
+        'Nov 28 09:14:10 linux sshd[923]: Connection closed by 45.132.10.66 port 2205 [preauth]\n' +
+        'Nov 28 10:30:44 linux sudo: user : TTY=pts/0 ; PWD=/home/user ; USER=root ; COMMAND=/usr/bin/apt update\n' +
+        'Nov 28 10:30:44 linux sudo: pam_unix(sudo:session): session opened for user root by user\n' +
+        'Nov 28 10:31:02 linux sudo: pam_unix(sudo:session): session closed for user root\n' +
+        'Nov 28 12:05:19 linux sshd[1102]: Failed password for invalid user test from 103.89.22.14 port 8801 ssh2\n' +
+        'Nov 28 12:05:22 linux sshd[1102]: Failed password for invalid user oracle from 103.89.22.14 port 8803 ssh2\n' +
+        'Nov 28 12:05:25 linux sshd[1102]: Connection closed by 103.89.22.14 port 8803 [preauth]\n' +
+        'Nov 28 14:22:37 linux sshd[1310]: Accepted publickey for user from 192.168.1.5 port 53012 ssh2\n' +
+        'Nov 28 17:48:09 linux sshd[1555]: Failed password for invalid user ftp from 91.240.118.50 port 4432 ssh2\n' +
+        'Nov 28 17:48:11 linux sshd[1555]: Failed password for invalid user ftp from 91.240.118.50 port 4434 ssh2\n' +
+        'Nov 28 17:48:13 linux sshd[1555]: Failed password for invalid user git from 91.240.118.50 port 4436 ssh2\n' +
+        'Nov 28 17:48:15 linux sshd[1555]: Connection closed by 91.240.118.50 port 4436 [preauth]\n' +
+        'Nov 28 20:33:51 linux sshd[1780]: Accepted password for user from 192.168.1.8 port 49520 ssh2\n' +
+        'Nov 28 23:11:26 linux systemd-logind[600]: session 12 logged out, waiting for processes to exit\n',
+        0o644, 'root', 'root'),
+      nginx: makeDir({
+        'access.log': makeFile(
+          '192.168.1.5 - - [28/Nov/2025:08:01:10 +0800] "GET / HTTP/1.1" 200 612 "-" "Mozilla/5.0 (Windows NT 10.0)"\n' +
+          '192.168.1.5 - - [28/Nov/2025:08:01:11 +0800] "GET /style.css HTTP/1.1" 200 1240 "-" "Mozilla/5.0 (Windows NT 10.0)"\n' +
+          '192.168.1.8 - - [28/Nov/2025:09:12:33 +0800] "GET /api/users HTTP/1.1" 200 3412 "-" "okhttp/4.9.2"\n' +
+          '10.0.0.21 - - [28/Nov/2025:09:15:02 +0800] "POST /api/login HTTP/1.1" 200 156 "-" "okhttp/4.9.2"\n' +
+          '10.0.0.21 - - [28/Nov/2025:09:15:30 +0800] "GET /api/orders?page=1 HTTP/1.1" 200 8934 "-" "okhttp/4.9.2"\n' +
+          '192.168.1.5 - - [28/Nov/2025:10:02:44 +0800] "GET /favicon.ico HTTP/1.1" 404 153 "-" "Mozilla/5.0 (Windows NT 10.0)"\n' +
+          '66.249.72.13 - - [28/Nov/2025:10:20:11 +0800] "GET /sitemap.xml HTTP/1.1" 200 2210 "-" "Googlebot/2.1"\n' +
+          '172.16.0.3 - - [28/Nov/2025:11:34:56 +0800] "GET /admin HTTP/1.1" 403 118 "-" "curl/7.81.0"\n' +
+          '172.16.0.3 - - [28/Nov/2025:11:35:01 +0800] "GET /wp-login.php HTTP/1.1" 404 153 "-" "curl/7.81.0"\n' +
+          '172.16.0.3 - - [28/Nov/2025:11:35:04 +0800] "GET /config.bak HTTP/1.1" 404 153 "-" "curl/7.81.0"\n' +
+          '10.0.0.21 - - [28/Nov/2025:12:05:19 +0800] "GET /api/users/1001 HTTP/1.1" 200 412 "-" "okhttp/4.9.2"\n' +
+          '10.0.0.22 - - [28/Nov/2025:12:40:08 +0800] "POST /api/orders HTTP/1.1" 500 89 "-" "okhttp/4.9.2"\n' +
+          '10.0.0.22 - - [28/Nov/2025:12:40:25 +0800] "POST /api/orders HTTP/1.1" 500 89 "-" "okhttp/4.9.2"\n' +
+          '10.0.0.22 - - [28/Nov/2025:12:41:02 +0800] "POST /api/orders HTTP/1.1" 201 230 "-" "okhttp/4.9.2"\n' +
+          '192.168.1.8 - - [28/Nov/2025:14:22:10 +0800] "GET /docs/guide.html HTTP/1.1" 200 15230 "-" "Mozilla/5.0 (iPhone)"\n' +
+          '192.168.1.8 - - [28/Nov/2025:14:22:35 +0800] "GET /docs/api.html HTTP/1.1" 200 20551 "-" "Mozilla/5.0 (iPhone)"\n' +
+          '203.0.113.77 - - [28/Nov/2025:15:10:47 +0800] "GET /robots.txt HTTP/1.1" 200 66 "-" "bingbot/2.0"\n' +
+          '10.0.0.21 - - [28/Nov/2025:16:33:29 +0800] "GET /api/users?page=3 HTTP/1.1" 200 3388 "-" "okhttp/4.9.2"\n' +
+          '192.168.1.5 - - [28/Nov/2025:18:47:03 +0800] "GET /old-page HTTP/1.1" 301 169 "-" "Mozilla/5.0 (Windows NT 10.0)"\n' +
+          '192.168.1.5 - - [28/Nov/2025:18:47:04 +0800] "GET /new-page HTTP/1.1" 200 4204 "-" "Mozilla/5.0 (Windows NT 10.0)"\n',
+          0o644, 'root', 'root')
+      }, 0o755, 'root', 'root')
     }, 0o755, 'root', 'root')
   }, 0o755, 'root', 'root'),
   tmp: makeDir({}, 0o777, 'root', 'root'),
