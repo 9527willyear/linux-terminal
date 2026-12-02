@@ -492,7 +492,7 @@ function fmtDate(d) {
   return months[d.getMonth()] + ' ' + String(d.getDate()).padStart(2, ' ') + ' ' + hh + ':' + mm
 }
 
-function headTail(args, isHead) {
+function headTail(args, isHead, stdin) {
   const files = []
   let n = 10
   for (let i = 0; i < args.length; i++) {
@@ -501,7 +501,11 @@ function headTail(args, isHead) {
     else if (/^-\d+/.test(args[i])) n = parseInt(args[i].slice(1)) || 10
     else if (!args[i].startsWith('-')) files.push(args[i])
   }
-  if (!files.length) return (isHead ? 'head' : 'tail') + ': missing operand'
+  if (!files.length) {
+    if (stdin == null) return (isHead ? 'head' : 'tail') + ': missing operand'
+    const arr = stdin.split('\n').filter(s => s !== '')
+    return (isHead ? arr.slice(0, n) : arr.slice(-n)).join('\n')
+  }
   const node = getNode(files[0])
   if (!node) return (isHead ? 'head' : 'tail') + ': cannot open ' + files[0] + ' for reading: No such file or directory'
   if (node.type !== 'file') return files[0] + ': Is a directory'
@@ -548,7 +552,7 @@ function unsupported(cmd) {
 }
 
 // ================= 执行引擎 =================
-function runCommand(raw, asRoot) {
+function runCommand(raw, asRoot, stdin) {
   const tokens = raw.split(/\s+/)
   let cmd = tokens[0]
   const args = tokens.slice(1)
@@ -564,7 +568,7 @@ function runCommand(raw, asRoot) {
       out.push('  网络: ping curl wget ssh scp ftp netstat ifconfig ip')
       out.push('  工具: tar clear history help man vim')
       out.push('  编辑器: vim 文件 — i 插入，Esc 退出插入，:w 保存，:q 退出，:wq 保存退出，:q! 放弃')
-      out.push('  提示: echo "内容" > 文件（>> 追加）；Tab 补全路径；↑↓ 翻阅历史')
+      out.push('  提示: 支持管道（grep ERROR /var/log/system.log | wc -l）；echo "内容" > 文件（>> 追加）；Tab 补全；↑↓ 历史')
       break
 
     case 'pwd': out.push(cwd); break
@@ -590,7 +594,7 @@ function runCommand(raw, asRoot) {
     }
     case 'sudo': {
       if (!args.length) { out.push('sudo: usage: sudo <command> [args...]'); break }
-      const sub = runCommand(args.join(' '), true)
+      const sub = runCommand(args.join(' '), true, stdin)
       if (sub) out.push(sub)
       break
     }
@@ -656,7 +660,10 @@ function runCommand(raw, asRoot) {
     }
 
     case 'cat': case 'more': case 'less': {
-      if (!args.length) { out.push(cmd + ': missing operand'); break }
+      if (!args.length) {
+        if (stdin != null) { out.push(stdin.replace(/\n$/, '')); break }
+        out.push(cmd + ': missing operand'); break
+      }
       for (const arg of args) {
         const node = getNode(arg)
         if (!node) { out.push(cmd + ': ' + arg + ': No such file or directory'); continue }
@@ -786,22 +793,31 @@ function runCommand(raw, asRoot) {
       break
     }
 
-    case 'head': { const r = headTail(args, true); out.push(r); break }
-    case 'tail': { const r = headTail(args, false); out.push(r); break }
+    case 'head': { const r = headTail(args, true, stdin); out.push(r); break }
+    case 'tail': { const r = headTail(args, false, stdin); out.push(r); break }
 
     case 'grep': {
       const flags = args.filter(a => a.startsWith('-'))
       const rest = args.filter(a => !a.startsWith('-'))
-      if (rest.length < 2) { out.push('grep: usage: grep [-n] [-i] pattern file'); break }
+      if (rest.length < 1) { out.push('grep: usage: grep [-n] [-i] pattern [file]'); break }
       const [pattern, ...files] = rest
       const showNum = flags.some(f => f.includes('n'))
       const ignoreCase = flags.some(f => f.includes('i'))
-      for (const f of files) {
-        const node = getNode(f)
-        if (!node) { out.push('grep: ' + f + ': No such file or directory'); continue }
-        if (node.type !== 'file') { out.push('grep: ' + f + ': Is a directory'); continue }
-        if (!canRead(node, asRoot)) { out.push('grep: ' + f + ': Permission denied'); continue }
-        node.content.split('\n').forEach((line, i) => {
+      const sources = []
+      if (!files.length) {
+        if (stdin == null) { out.push('grep: usage: grep [-n] [-i] pattern [file]'); break }
+        sources.push({ content: stdin })
+      } else {
+        for (const f of files) {
+          const node = getNode(f)
+          if (!node) { out.push('grep: ' + f + ': No such file or directory'); continue }
+          if (node.type !== 'file') { out.push('grep: ' + f + ': Is a directory'); continue }
+          if (!canRead(node, asRoot)) { out.push('grep: ' + f + ': Permission denied'); continue }
+          sources.push({ content: node.content })
+        }
+      }
+      for (const src of sources) {
+        src.content.split('\n').forEach((line, i) => {
           const hit = ignoreCase ? line.toLowerCase().includes(pattern.toLowerCase()) : line.includes(pattern)
           if (hit) out.push(showNum ? (i + 1) + ':' + line : line)
         })
@@ -825,20 +841,29 @@ function runCommand(raw, asRoot) {
     case 'wc': {
       const flags = args.filter(a => a.startsWith('-'))
       const files = args.filter(a => !a.startsWith('-'))
-      if (!files.length) { out.push('wc: missing operand'); break }
-      for (const f of files) {
-        const node = getNode(f)
-        if (!node) { out.push('wc: ' + f + ': No such file or directory'); continue }
-        if (node.type !== 'file') { out.push('wc: ' + f + ': Is a directory'); continue }
-        if (!canRead(node, asRoot)) { out.push('wc: ' + f + ': Permission denied'); continue }
-        const content = node.content
+      const targets = []
+      if (!files.length) {
+        if (stdin == null) { out.push('wc: missing operand'); break }
+        targets.push({ name: null, content: stdin })
+      } else {
+        for (const f of files) {
+          const node = getNode(f)
+          if (!node) { out.push('wc: ' + f + ': No such file or directory'); continue }
+          if (node.type !== 'file') { out.push('wc: ' + f + ': Is a directory'); continue }
+          if (!canRead(node, asRoot)) { out.push('wc: ' + f + ': Permission denied'); continue }
+          targets.push({ name: basename(f), content: node.content })
+        }
+      }
+      for (const t of targets) {
+        const content = t.content
         const l = content.split('\n').filter((s, i, arr) => s || i < arr.length - 1).length
         const w = content.split(/\s+/).filter(Boolean).length
         const c = content.length
-        if (flags.some(x => x.includes('l'))) out.push(l + ' ' + basename(f))
-        else if (flags.some(x => x.includes('w'))) out.push(w + ' ' + basename(f))
-        else if (flags.some(x => x.includes('c'))) out.push(c + ' ' + basename(f))
-        else out.push(l + ' ' + w + ' ' + c + ' ' + basename(f))
+        const label = t.name === null ? '' : ' ' + t.name
+        if (flags.some(x => x.includes('l'))) out.push(l + label)
+        else if (flags.some(x => x.includes('w'))) out.push(w + label)
+        else if (flags.some(x => x.includes('c'))) out.push(c + label)
+        else out.push(l + ' ' + w + ' ' + c + label)
       }
       break
     }
@@ -846,11 +871,21 @@ function runCommand(raw, asRoot) {
     case 'sort': {
       const flags = args.filter(a => a.startsWith('-'))
       const files = args.filter(a => !a.startsWith('-'))
-      if (!files.length) { out.push('sort: missing operand'); break }
-      const node = getNode(files[0])
-      if (!node || node.type !== 'file') { out.push('sort: cannot read: ' + files[0] + ': No such file or directory'); break }
-      let arr = node.content.split('\n').filter(s => s !== '')
+      let content = null
+      if (!files.length) {
+        if (stdin == null) { out.push('sort: missing operand'); break }
+        content = stdin
+      } else {
+        const node = getNode(files[0])
+        if (!node || node.type !== 'file') { out.push('sort: cannot read: ' + files[0] + ': No such file or directory'); break }
+        content = node.content
+      }
+      let arr = content.split('\n').filter(s => s !== '')
       arr.sort()
+      if (flags.some(f => f.includes('n'))) {
+        const num = s => { const m = s.match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : 0 }
+        arr.sort((a, b) => num(a) - num(b))
+      }
       if (flags.some(f => f.includes('r'))) arr.reverse()
       out.push(arr.join('\n'))
       break
@@ -858,11 +893,17 @@ function runCommand(raw, asRoot) {
 
     case 'uniq': {
       const files = args.filter(a => !a.startsWith('-'))
-      if (!files.length) { out.push('uniq: missing operand'); break }
-      const node = getNode(files[0])
-      if (!node || node.type !== 'file') { out.push('uniq: ' + files[0] + ': No such file or directory'); break }
+      let content = null
+      if (!files.length) {
+        if (stdin == null) { out.push('uniq: missing operand'); break }
+        content = stdin
+      } else {
+        const node = getNode(files[0])
+        if (!node || node.type !== 'file') { out.push('uniq: ' + files[0] + ': No such file or directory'); break }
+        content = node.content
+      }
       const res = []
-      for (const line of node.content.split('\n').filter(s => s !== '')) {
+      for (const line of content.split('\n').filter(s => s !== '')) {
         if (res[res.length - 1] !== line) res.push(line)
       }
       out.push(res.join('\n'))
@@ -1068,6 +1109,33 @@ function runCommand(raw, asRoot) {
       out.push('bash: ' + cmd + ': command not found（输入 help 查看支持的命令）')
   }
   return out.join('\n')
+}
+
+// ================= 管道支持 =================
+// 按 | 切分命令（尊重引号），把上一条命令的输出作为下一条的输入
+function splitPipes(raw) {
+  const parts = []
+  let cur = '', quote = null
+  for (const ch of raw) {
+    if (quote) { if (ch === quote) quote = null; cur += ch; continue }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue }
+    if (ch === '|') { parts.push(cur); cur = ''; continue }
+    cur += ch
+  }
+  parts.push(cur)
+  return parts.map(s => s.trim()).filter(Boolean)
+}
+
+function runPipeline(raw, asRoot) {
+  const parts = splitPipes(raw)
+  let stdin = null
+  let result = ''
+  for (const part of parts) {
+    result = runCommand(part, asRoot, stdin)
+    if (result === 'CLEAR' || result === 'EDITOR_STARTED') return result
+    stdin = result
+  }
+  return result
 }
 
 // ================= 简化版 vim 编辑器 =================
@@ -1361,7 +1429,7 @@ cmdInput.addEventListener('keydown', function(e) {
     history.push(raw)
     histIdx = history.length
     cmdInput.value = ''
-    const result = runCommand(raw, false)
+    const result = runPipeline(raw, false)
     if (result === 'CLEAR') {
       document.querySelectorAll('#termBody .line.out, #termBody .line.in, #termBody .line.err').forEach(el => el.remove())
     } else if (result === 'EDITOR_STARTED') {
