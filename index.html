@@ -552,8 +552,30 @@ function unsupported(cmd) {
 }
 
 // ================= 执行引擎 =================
+// 引号感知的分词器："a b" 或 'a b' 内的空格不会被拆开
+function tokenize(raw) {
+  const tokens = []
+  let cur = '', quote = null, inToken = false
+  for (const ch of raw) {
+    if (quote) {
+      if (ch === quote) quote = null
+      else cur += ch
+      inToken = true
+      continue
+    }
+    if (ch === '"' || ch === "'") { quote = ch; inToken = true; continue }
+    if (/\s/.test(ch)) {
+      if (inToken) { tokens.push(cur); cur = ''; inToken = false }
+      continue
+    }
+    cur += ch; inToken = true
+  }
+  if (inToken) tokens.push(cur)
+  return tokens
+}
+
 function runCommand(raw, asRoot, stdin) {
-  const tokens = raw.split(/\s+/)
+  const tokens = tokenize(raw)
   let cmd = tokens[0]
   const args = tokens.slice(1)
   const out = []
@@ -594,7 +616,7 @@ function runCommand(raw, asRoot, stdin) {
     }
     case 'sudo': {
       if (!args.length) { out.push('sudo: usage: sudo <command> [args...]'); break }
-      const sub = runCommand(args.join(' '), true, stdin)
+      const sub = runCommand(raw.replace(/^\s*sudo\s+/, ''), true, stdin)
       if (sub) out.push(sub)
       break
     }
@@ -799,28 +821,68 @@ function runCommand(raw, asRoot, stdin) {
     case 'grep': {
       const flags = args.filter(a => a.startsWith('-'))
       const rest = args.filter(a => !a.startsWith('-'))
-      if (rest.length < 1) { out.push('grep: usage: grep [-n] [-i] pattern [file]'); break }
+      if (rest.length < 1) { out.push('grep: usage: grep [-n] [-i] [-v] [-c] [-r] [-w] pattern [file|dir...]'); break }
       const [pattern, ...files] = rest
       const showNum = flags.some(f => f.includes('n'))
       const ignoreCase = flags.some(f => f.includes('i'))
+      const invert = flags.some(f => f.includes('v'))
+      const countOnly = flags.some(f => f.includes('c'))
+      const recursive = flags.some(f => f.includes('r'))
+      const wordMatch = flags.some(f => f.includes('w'))
+      // 基础正则（^ $ . * [] 等）；非法正则自动回退为纯文本匹配
+      const escRe = s => s.replace(/[.*+?^${}()[\]\\|]/g, '\\$&')
+      let matcher
+      if (wordMatch) {
+        const re = new RegExp('\\b' + escRe(pattern) + '\\b', ignoreCase ? 'i' : '')
+        matcher = line => re.test(line)
+      } else {
+        try {
+          const re = new RegExp(pattern, ignoreCase ? 'i' : '')
+          matcher = line => re.test(line)
+        } catch (e) {
+          matcher = line => (ignoreCase ? line.toLowerCase().includes(pattern.toLowerCase()) : line.includes(pattern))
+        }
+      }
+      // 收集搜索源：管道输入 / 文件 / 目录(-r 递归)
       const sources = []
+      const addDir = (node, path) => {
+        for (const name of Object.keys(node.children)) {
+          const child = node.children[name]
+          const childPath = path + '/' + name
+          if (child.type === 'file') { if (canRead(child, asRoot)) sources.push({ name: childPath, content: child.content }) }
+          else addDir(child, childPath)
+        }
+      }
       if (!files.length) {
-        if (stdin == null) { out.push('grep: usage: grep [-n] [-i] pattern [file]'); break }
-        sources.push({ content: stdin })
+        if (stdin == null) { out.push('grep: usage: grep [-n] [-i] [-v] [-c] [-r] [-w] pattern [file|dir...]'); break }
+        sources.push({ name: null, content: stdin })
       } else {
         for (const f of files) {
           const node = getNode(f)
           if (!node) { out.push('grep: ' + f + ': No such file or directory'); continue }
-          if (node.type !== 'file') { out.push('grep: ' + f + ': Is a directory'); continue }
+          if (node.type === 'dir') {
+            if (!recursive) { out.push('grep: ' + f + ': Is a directory'); continue }
+            addDir(node, resolvePath(f) === '/' ? '' : resolvePath(f))
+            continue
+          }
           if (!canRead(node, asRoot)) { out.push('grep: ' + f + ': Permission denied'); continue }
-          sources.push({ content: node.content })
+          sources.push({ name: f, content: node.content })
         }
       }
+      const multi = sources.length > 1
       for (const src of sources) {
-        src.content.split('\n').forEach((line, i) => {
-          const hit = ignoreCase ? line.toLowerCase().includes(pattern.toLowerCase()) : line.includes(pattern)
-          if (hit) out.push(showNum ? (i + 1) + ':' + line : line)
+        const lines = src.content.replace(/\n$/, '').split('\n')
+        let count = 0
+        lines.forEach((line, i) => {
+          if (matcher(line) !== invert) {
+            count++
+            if (!countOnly) {
+              const prefix = (multi && src.name ? src.name + ':' : '') + (showNum ? (i + 1) + ':' : '')
+              out.push(prefix + line)
+            }
+          }
         })
+        if (countOnly) out.push((multi && src.name ? src.name + ':' : '') + count)
       }
       break
     }
